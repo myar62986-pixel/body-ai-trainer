@@ -582,7 +582,7 @@
     lastTick = performance.now();
     var note = '';
     if (fit.trimmed.prompt || fit.trimmed.answer) {
-      note = ' (الجملة أطول من اللي الموديل بيشيله: استخدمت ' + fit.trimmed.kept + ' توكن من آخر الكلام)';
+      note = ' (الجملة أطول من اللي الموديل بيشيله، الذاكرة 64 توكن: اتعلم ' + fit.trimmed.kept + ' توكن' + (fit.trimmed.answer ? '، أول الجواب' : '') + (fit.trimmed.prompt ? '، آخر السؤال' : '') + ')';
     }
     setStatus(st, 'بدأ التدريب… بختبر الجواب قبل التدريب' + note);
     worker.postMessage({
@@ -724,7 +724,7 @@
         return navigator.serviceWorker.ready;
       }).then(function () {
         window.__swReady = true;
-        return caches.open('body-ai-v7');
+        return caches.open('body-ai-v8');
       }).then(function (cache) {
         var base = new URL('./', location.href).href;
         var need = ['index.html', 'app.js', 'model.js', 'trainer.js', 'worker.js', 'meta.json', 'tokenizer.json', 'anchors.json',

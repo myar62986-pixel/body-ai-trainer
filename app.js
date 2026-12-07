@@ -221,6 +221,21 @@
     });
   }
 
+  // the worker returns the whole page, including the site's menu bars; drop the
+  // obvious chrome so he reads the article, not "تبرع / إنشاء حساب"
+  function cleanPageText(t) {
+    var lines = (t || '').split(/\n+/).map(function (x) { return x.trim(); }).filter(Boolean);
+    var junk = /^(انتقل إلى المحتوى|بحث|تبرع|إنشاء حساب|دخول|أدوات شخصية|عدل الوصلات|تعديل|اقرأ|المزيد|القائمة|الصفحة الرئيسية)$/;
+    var out = lines.filter(function (l) {
+      if (junk.test(l)) return false;
+      if (/^\d+ لغة\b/.test(l)) return false;
+      if (l.length < 25) return false;
+      return true;
+    });
+    if (out.length < 3) out = lines;
+    return out.join('\n');
+  }
+
   var SRC_AR = { 'wikipedia-ar': 'ويكيبيديا', 'bing': 'خبر', 'bing-news': 'أخبار', 'wikipedia-en': 'Wikipedia' };
 
   function addSearchBlock(q) {
@@ -286,8 +301,9 @@
           full.textContent = 'بيفتح الصفحة…';
           open.textContent = 'اقفل';
           apiRead(hit.url).then(function (r) {
-            var body2 = (r.text || '').slice(0, 3000);
-            full.textContent = body2 + (r.text && r.text.length > 3000 ? '…' : '');
+            var clean = cleanPageText(r.text);
+            var body2 = clean.slice(0, 3000);
+            full.textContent = body2 + (clean.length > 3000 ? '…' : '');
             var m = document.createElement('div');
             m.className = 'meta';
             m.textContent = r.chars + ' حرف من الصفحة · ' + (r.title || '');

@@ -2,7 +2,7 @@
    The shell is cached during install; the weight chunks are warmed in the
    background right after activation, and anything the app fetches is cached
    as it goes. */
-var CACHE = 'body-ai-v3';
+var CACHE = 'body-ai-v4';
 var SHELL = ['./', 'index.html', 'app.js', 'model.js', 'manifest.json', 'icon.svg',
              'tokenizer.json', 'meta.json'];
 var WARM = ['w1.b64', 'w2.b64', 'w3.b64', 'w4.b64', 'w5.b64'];
@@ -42,19 +42,35 @@ self.addEventListener('fetch', function (event) {
   var req = event.request;
   if (req.method !== 'GET') return;
 
+  // the weight chunks never change: serve them from the cache first
+  if (/\/w\d+\.b64$/.test(req.url)) {
+    event.respondWith(
+      caches.match(req, { ignoreSearch: true }).then(function (hit) {
+        if (hit) return hit;
+        return fetch(req).then(function (res) {
+          if (res && res.status === 200) {
+            var copy = res.clone();
+            caches.open(CACHE).then(function (c) { c.put(req, copy); });
+          }
+          return res;
+        }).catch(function () { return new Response('', { status: 504, statusText: 'offline' }); });
+      })
+    );
+    return;
+  }
+
+  // everything else: fresh copy when there is a network, cache when there is not
   event.respondWith(
-    caches.match(req, { ignoreSearch: true }).then(function (hit) {
-      if (hit) return hit;
-      return fetch(req).then(function (res) {
-        if (res && res.status === 404 && req.mode === 'navigate') return caches.match('index.html');
-        if (res && res.status === 200 && res.type === 'basic') {
-          var copy = res.clone();
-          caches.open(CACHE).then(function (c) { c.put(req, copy); });
-        }
-        return res;
-      }).catch(function () {
-        if (req.mode === 'navigate') return caches.match('index.html');
-        return new Response('', { status: 504, statusText: 'offline' });
+    fetch(req).then(function (res) {
+      if (res && res.status === 200 && res.type === 'basic') {
+        var copy = res.clone();
+        caches.open(CACHE).then(function (c) { c.put(req, copy); });
+      }
+      return res;
+    }).catch(function () {
+      return caches.match(req, { ignoreSearch: true }).then(function (hit) {
+        if (hit) return hit;
+        return caches.match('index.html');
       });
     })
   );

@@ -182,7 +182,10 @@
       }
       render();
       return { updated: false, version: j.version };
-    }).catch(function () { return { updated: false, offline: true }; });
+    }).catch(function (e) {
+      say('مش هطبّق أوزان جديدة: ' + String(e && e.message || e), true);
+      return { updated: false, rejected: String(e && e.message || e) };
+    });
   }
 
   // --------------------------------------------------------------- train all

@@ -799,7 +799,7 @@
         return navigator.serviceWorker.ready;
       }).then(function () {
         window.__swReady = true;
-        return caches.open('body-ai-v11');
+        return caches.open('body-ai-v12');
       }).then(function (cache) {
         var base = new URL('./', location.href).href;
         var need = ['index.html', 'app.js', 'model.js', 'trainer.js', 'worker.js', 'meta.json', 'tokenizer.json', 'anchors.json',

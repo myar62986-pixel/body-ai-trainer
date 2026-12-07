@@ -253,6 +253,14 @@
     });
   }
 
+  // shared.js loads after app.js, so the app's own init call finds nothing.
+  // Start here instead, once the DOM is there.
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () { setTimeout(init, 0); });
+  } else {
+    setTimeout(init, 0);
+  }
+
   root.Shared = {
     init: init,
     state: function () { return state; },

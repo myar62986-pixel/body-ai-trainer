@@ -267,7 +267,11 @@
   // and ranked by how many of his words it contains.
   var AR_DIAC = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g;
   var STOP = ['في', 'من', 'على', 'عن', 'الى', 'إلى', 'الي', 'هو', 'هي', 'هل', 'ما', 'ماذا', 'ايه', 'إيه',
-              'او', 'أو', 'و', 'the', 'and', 'for', 'with', 'what', 'how', 'is', 'are', 'of', 'a', 'to'];
+              'او', 'أو', 'و', 'the', 'and', 'for', 'with', 'what', 'how', 'is', 'are', 'of', 'a', 'to',
+              // words about the news itself, not about its subject: "أخبار غزة"
+              // is a question about Gaza, so اخبار must not count as a subject
+              // word or every real sentence fails the subject test
+              'اخبار', 'خبر', 'اليوم', 'اخر', 'احدث', 'جديد', 'news', 'today', 'latest'];
 
   function normAr(t) {
     return (t || '').replace(AR_DIAC, '')
@@ -786,7 +790,7 @@
         return navigator.serviceWorker.ready;
       }).then(function () {
         window.__swReady = true;
-        return caches.open('body-ai-v9');
+        return caches.open('body-ai-v10');
       }).then(function (cache) {
         var base = new URL('./', location.href).href;
         var need = ['index.html', 'app.js', 'model.js', 'trainer.js', 'worker.js', 'meta.json', 'tokenizer.json', 'anchors.json',

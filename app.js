@@ -12,6 +12,7 @@
   var meta = null, cfg = null, tok = null, P = null, anchors = [];
   var taught = [];           // [{q, a, ids, targets, steps, lossBefore, lossAfter, ms}]
   var stats = { steps: 0, ms: 0 };
+  var sharedReq = null;
   var ready = false;
 
   function setStatus(el, text, cls) {
@@ -584,6 +585,11 @@
     worker.onmessage = function (ev) {
       var m = ev.data || {};
       if (m.type === 'ready') { workerReady = true; return; }
+      if (sharedReq) {
+        if (m.type === 'progress') { if (sharedReq.onProgress) sharedReq.onProgress(m); return; }
+        if (m.type === 'done') { var rq = sharedReq; sharedReq = null; P = unpackParams(new Float32Array(m.buf)); rq.resolve(m); return; }
+        if (m.type === 'failed') { var rj = sharedReq; sharedReq = null; rj.reject(new Error(m.error || 'worker failed')); return; }
+      }
       if (m.type === 'progress') { onProgress(m); return; }
       if (m.type === 'done') { onDone(m); return; }
       if (m.type === 'failed') { onFailed(m.error || 'worker failed'); }
@@ -711,6 +717,9 @@
     card.scrollIntoView({ block: 'end' });
 
     dbPut('weights', { buf: packParams(P).buffer, at: Date.now() });
+    if (window.Shared && window.Shared.afterTeach) {
+      window.Shared.afterTeach(rec, !!(p.fit.trimmed.prompt || p.fit.trimmed.answer), m.after < 0.1);
+    }
     dbPut('taught', taught.map(function (x) {
       return { q: x.q, a: x.a, ids: x.ids, targets: x.targets, steps: x.steps,
                lossBefore: x.lossBefore, lossAfter: x.lossAfter, ms: x.ms };
@@ -790,7 +799,7 @@
         return navigator.serviceWorker.ready;
       }).then(function () {
         window.__swReady = true;
-        return caches.open('body-ai-v10');
+        return caches.open('body-ai-v11');
       }).then(function (cache) {
         var base = new URL('./', location.href).href;
         var need = ['index.html', 'app.js', 'model.js', 'trainer.js', 'worker.js', 'meta.json', 'tokenizer.json', 'anchors.json',
@@ -805,10 +814,27 @@
     });
   }
 
+  function sharedTeachOne(q, a, onProgress) {
+    return new Promise(function (resolve, reject) {
+      if (!worker || !workerReady) { reject(new Error('المدرب لسه بيجهز')); return; }
+      var fit = fitToContext(q, a);
+      sharedReq = { resolve: resolve, reject: reject, onProgress: onProgress };
+      worker.postMessage({ type: 'teach', ids: fit.ids, targets: fit.targets, replay: [], lr: LR, maxSteps: MAX_STEPS, budgetMs: TEACH_BUDGET_MS });
+    });
+  }
+
+  function applyWeights(buf, version) {
+    P = unpackParams(new Float32Array(buf));
+    dbPut('weights', { buf: packParams(P).buffer, at: Date.now(), version: version });
+  }
+
+  window.BODY = { meta: meta, pack: function () { return packParams(P); }, teachOne: sharedTeachOne, applyWeights: applyWeights, fit: fitToContext };
+
   window.__generate = answerFromWeights;
   window.__teach = teach;
   window.__taught = function () { return taught.length; };
   window.__stats = function () { return { steps: stats.steps, ms: stats.ms, pairs: taught.length, cached: window.__cached }; };
+  if (window.Shared && window.Shared.init) { try { window.Shared.init(); } catch (e) {} }
 
   $('send').disabled = true;
   boot();

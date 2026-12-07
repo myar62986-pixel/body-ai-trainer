@@ -143,6 +143,80 @@
   }
 
   // ------------------------------------------------------------- answers
+  // ------------------------------------------------------- abstention rule
+  // Measured on the real model (see PROJECT-NOTES.md): next-token confidence
+  // and the contrastive margin do NOT separate taught from untaught at any
+  // threshold (taught margin +1.12..+4.96, untaught -0.29..+2.17: they overlap).
+  // So abstention here is a RULE written in the app, and the screen says so.
+  // The margin is used only as a silent guard in the clearly negative band and
+  // is never shown as a confidence number.
+  function norm(t) {
+    return String(t || '')
+      .replace(/[\u0623\u0625\u0622]/g, '\u0627')
+      .replace(/\u0629/g, '\u0647')
+      .replace(/\u0649/g, '\u064a')
+      .replace(/[\u064b-\u0652]/g, '')
+      .replace(/[^\u0600-\u06FF0-9a-zA-Z ]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+  function taughtMatch(text) {
+    var n = norm(text);
+    if (!n) return null;
+    var i;
+    for (i = taught.length - 1; i >= 0; i--) if (norm(taught[i].q) === n) return taught[i];
+    for (i = taught.length - 1; i >= 0; i--) {
+      var q = norm(taught[i].q);
+      if (q && q.length > 3 && (n.indexOf(q) === 0 || q.indexOf(n) === 0)) return taught[i];
+    }
+    return null;
+  }
+  function seqBits(prompt, answer) {
+    var aIds = tok.encode(answer).concat([STOP]);
+    var pIds = tok.encode(prompt);
+    var room = cfg.ctx - aIds.length;
+    if (room < 2) {
+      aIds = aIds.slice(0, Math.max(1, cfg.ctx - 4)).concat([STOP]);
+      room = cfg.ctx - aIds.length;
+    }
+    var win = pIds.slice(-Math.max(1, room));
+    var b = new BrainKit.Brain(cfg, P);
+    var lg = b.prefill(win);
+    var s = 0, n = 0, i, v;
+    for (i = 0; i < aIds.length; i++) {
+      var mx = -Infinity;
+      for (v = 0; v < lg.length; v++) if (lg[v] > mx) mx = lg[v];
+      var sum = 0;
+      for (v = 0; v < lg.length; v++) sum += Math.exp(lg[v] - mx);
+      var pr = Math.exp(lg[aIds[i]] - mx) / sum;
+      s += -Math.log2(Math.max(pr, 1e-9)); n++;
+      if (b.pos >= cfg.ctx) lg = b.prefill(win.concat(aIds.slice(0, i + 1)).slice(-Math.max(1, cfg.ctx - 1)));
+      else lg = b.step(aIds[i]);
+    }
+    return s / Math.max(n, 1);
+  }
+  function marginOf(prompt, answer) {
+    if (!answer) return -1;
+    var ref = (norm(prompt) === norm('الذكاء الاصطناعي')) ? 'التدريب يغير الأوزان' : 'الذكاء الاصطناعي';
+    try { return seqBits(ref, answer) - seqBits(prompt, answer); } catch (e) { return -1; }
+  }
+  function abstainOn(card, why) {
+    if (!card || card.dataset.abstained) return;
+    card.dataset.abstained = '1';
+    var body = card.querySelector('.ansbody');
+    var tag = card.querySelector('.tag');
+    if (body) { body.textContent = 'مش عارف'; body.style.fontWeight = '700'; }
+    if (tag) tag.textContent = 'مش عارف · قاعدة مكتوبة في التطبيق، مش الموديل بيقيس ثقته';
+    var note = document.createElement('div');
+    note.className = 'note';
+    note.style.marginTop = '6px';
+    note.textContent = why === 'search'
+      ? 'السؤال ده مفيش زوج اتعلمته بيه، والبحث ملقاش حاجة عنه. القاعدة: لو مفيش تعليم ومفيش نتيجة بحث، أقول مش عارف بدل ما أخترع. دي قاعدة في التطبيق، والموديل نفسه مش بيعرف يقيس ثقته (قيست على أسئلة حقيقية وفشلت).'
+      : 'السؤال ده مفيش زوج اتعلمته بيه، والجواب اللي طلع من الأوزان مالوش علاقة بالسؤال. القاعدة: أقول مش عارف بدل ما أخترع. دي قاعدة في التطبيق، مش الموديل بيقيس ثقته.';
+    card.appendChild(note);
+  }
+  var abstainQueue = [];
+
   function answerFromWeights(prompt) {
     var ids = tok.encode(prompt);
     if (!ids.length) return { text: '', ms: 0, tokens: 0 };
@@ -194,6 +268,7 @@
     head.appendChild(tag);
     head.appendChild(fix);
     var body = document.createElement('div');
+    body.className = 'ansbody';
     body.textContent = res.text || '(مفيش رد)';
     d.appendChild(head);
     d.appendChild(body);
@@ -480,7 +555,7 @@
 
   var SRC_AR = { 'wikipedia-ar': 'ويكيبيديا', 'bing': 'خبر', 'bing-news': 'أخبار', 'wikipedia-en': 'Wikipedia' };
 
-  function addSearchBlock(q) {
+  function addSearchBlock(q, onHits) {
     var d = document.createElement('div');
     d.className = 'msg bot';
     var h = document.createElement('h4');
@@ -506,11 +581,13 @@
 
     if (!navigator.onLine) {
       digest.textContent = 'مفيش نت دلوقتي. البحث والخلاصة محتاجين اتصال؛ الشات والتدريب شغالين من غير نت.';
+      if (onHits) onHits(0);
       return;
     }
 
     apiSearch(q).then(function (res) {
       list.textContent = '';
+      if (onHits) onHits(res.hits.length);
       if (!res.hits.length) {
         digest.textContent = 'مفيش نتايج من البحث، فمفيش خلاصة.';
         return;
@@ -710,6 +787,12 @@
     pending = null;
     $('teach-box').classList.add('hidden');
     renderNumbers();
+    if (abstainQueue.length) {
+      var nx = abstainQueue.shift();
+      setStatus($('teach-status'), 'اتعلم زوج مش عارف (' + (abstainQueue.length + 1) + ' باقي)…');
+      setTimeout(function () { teach(nx[0], nx[1]); }, 250);
+      return;
+    }
 
     var check = answerFromWeights(p.prompt);
     var card = document.createElement('div');
@@ -775,9 +858,15 @@
     if (!text) return;
     $('prompt').value = '';
     addMe(text);
+    var hit = taughtMatch(text);
     var res = answerFromWeights(text);
-    addAnswerCard(text, res);
-    addSearchBlock(text);
+    var margin = hit ? 99 : marginOf(text, res.text);
+    var card = addAnswerCard(text, res);
+    addSearchBlock(text, function (nHits) {
+      if (hit) return;
+      if (margin < 0) abstainOn(card, 'margin');
+      else if (nHits === 0) abstainOn(card, 'search');
+    });
   });
 
   $('teach-cancel').addEventListener('click', function () {
@@ -800,6 +889,28 @@
     });
   });
   $('demo-go').addEventListener('click', runDemo);
+
+  // abstention as behaviour: same trainer, same weights, labelled as taught pairs
+  (function () {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'fix';
+    btn.id = 'teach-abstain';
+    btn.textContent = 'علّمه يقول مش عارف (3 أزواج)';
+    var host = document.getElementById('teach-box') || document.getElementById('composer');
+    if (host && host.parentNode) host.parentNode.insertBefore(btn, host);
+    btn.addEventListener('click', function () {
+      if (teaching) return;
+      if (abstainQueue.length) return;
+      abstainQueue = [
+        ['ما هو الطقس اليوم', 'مش عارف'],
+        ['من هو رئيس فرنسا', 'مش عارف'],
+        ['كم سعر الدولار', 'مش عارف']
+      ];
+      var first = abstainQueue.shift();
+      teach(first[0], first[1]);
+    });
+  })();
 
   // ------------------------------------------------------------------- sw
   if ('serviceWorker' in navigator) {

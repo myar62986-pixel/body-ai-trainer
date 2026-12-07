@@ -217,6 +217,44 @@
   }
   var abstainQueue = [];
 
+  // ---------------------------------------------- int8 wire format (pool)
+  // The pool stores the same format as meta.json + w*.b64: int8 bytes with the
+  // model's per-tensor scale, 103,936 bytes for this model. Publishing float32
+  // is what produced blank answers in version 1, so this is the only format
+  // that leaves the device.
+  function bytesToB64(u8) {
+    var s = '', CH = 0x8000;
+    for (var i = 0; i < u8.length; i += CH) s += String.fromCharCode.apply(null, u8.subarray(i, i + CH));
+    return btoa(s);
+  }
+  function packInt8B64() {
+    var i8 = new Int8Array(meta.n_params), off = 0, k, i;
+    for (k = 0; k < meta.order.length; k++) {
+      var name = meta.order[k], a = P[name], sc = meta.scales.trained[name];
+      if (!sc) {
+        var mx = 0;
+        for (i = 0; i < a.length; i++) if (Math.abs(a[i]) > mx) mx = Math.abs(a[i]);
+        sc = mx / 127 || 1;
+      }
+      for (i = 0; i < a.length; i++) {
+        var v = Math.round(a[i] / sc);
+        i8[off + i] = v > 127 ? 127 : (v < -127 ? -127 : v);
+      }
+      off += a.length;
+    }
+    if (off !== meta.n_params) throw new Error('الشكل مش مطابق: ' + off + ' بدل ' + meta.n_params);
+    return bytesToB64(new Uint8Array(i8.buffer));
+  }
+  function fromInt8B64(b64, m) {
+    var i8;
+    try { i8 = BrainKit.bytesToInt8(b64); } catch (e) { return null; }
+    if (!i8 || i8.length !== meta.n_params) return null;
+    var T;
+    try { T = BrainKit.buildTensors(m || meta, i8, 'trained'); } catch (e) { return null; }
+    for (var i = 0; i < meta.order.length; i++) if (!T[meta.order[i]]) return null;
+    return packParams(T);
+  }
+
   function answerFromWeights(prompt) {
     var ids = tok.encode(prompt);
     if (!ids.length) return { text: '', ms: 0, tokens: 0 };
@@ -968,7 +1006,7 @@
     return dbDel('weights').then(function () { location.reload(); });
   }
 
-  window.BODY = { meta: meta, pack: function () { return packParams(P); }, teachOne: sharedTeachOne, applyWeights: applyWeights, resetWeights: resetWeights, fit: fitToContext };
+  window.BODY = { meta: meta, pack: function () { return packParams(P); }, packInt8B64: packInt8B64, fromInt8B64: fromInt8B64, teachOne: sharedTeachOne, applyWeights: applyWeights, resetWeights: resetWeights, fit: fitToContext };
 
   window.__generate = answerFromWeights;
   window.__teach = teach;

@@ -1,0 +1,18 @@
+{
+  "name": "BODY AI TRAINER",
+  "short_name": "BODY AI",
+  "description": "عقل عصبي من الصفر: 103,936 باراميتر، أوزان عشوائية اتدربت 1000 خطوة، وبيشتغل جوّه تليفونك بدون إنترنت.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0a0e1a",
+  "theme_color": "#0a0e1a",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

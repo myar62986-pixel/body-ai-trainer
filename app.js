@@ -221,19 +221,19 @@
     });
   }
 
-  // the worker returns the whole page, including the site's menu bars; drop the
-  // obvious chrome so he reads the article, not "تبرع / إنشاء حساب"
+  // the worker returns the whole page as one block of text, menu bars and all.
+  // Trim the site chrome so he reads the article, not "تبرع / إنشاء حساب".
   function cleanPageText(t) {
-    var lines = (t || '').split(/\n+/).map(function (x) { return x.trim(); }).filter(Boolean);
-    var junk = /^(انتقل إلى المحتوى|بحث|تبرع|إنشاء حساب|دخول|أدوات شخصية|عدل الوصلات|تعديل|اقرأ|المزيد|القائمة|الصفحة الرئيسية)$/;
-    var out = lines.filter(function (l) {
-      if (junk.test(l)) return false;
-      if (/^\d+ لغة\b/.test(l)) return false;
-      if (l.length < 25) return false;
-      return true;
-    });
-    if (out.length < 3) out = lines;
-    return out.join('\n');
+    var s = (t || '').replace(/\s+/g, ' ').trim();
+    var mark = 'الموسوعة الحرة';
+    var cut = s.indexOf(mark);
+    if (cut > -1 && cut < s.length - 120) {
+      s = s.slice(cut + mark.length);
+    } else {
+      var m = s.match(/[^.!?؟]{140,}/);
+      if (m && m.index > 0 && m.index < 800) s = s.slice(m.index);
+    }
+    return s.replace(/^[\s\-–,،.:؛]+/, '').trim();
   }
 
   var SRC_AR = { 'wikipedia-ar': 'ويكيبيديا', 'bing': 'خبر', 'bing-news': 'أخبار', 'wikipedia-en': 'Wikipedia' };

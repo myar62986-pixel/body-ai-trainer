@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a0e1a"/><stop offset="1" stop-color="#151f38"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="46%" r="55%">
+      <stop offset="0" stop-color="#6d5cf6" stop-opacity=".85"/>
+      <stop offset="55%" stop-color="#4f7cff" stop-opacity=".45"/>
+      <stop offset="100%" stop-color="#4f7cff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <rect width="512" height="512" fill="url(#glow)"/>
+  <g stroke="#9dbcff" stroke-opacity=".55" stroke-width="3">
+    <path d="M124 176 L256 136 L388 176 M124 176 L256 256 M124 176 L388 256 M256 136 L124 256 M256 136 L388 256
+             M124 256 L256 256 M256 256 L388 256 M124 336 L256 256 M388 336 L256 256
+             M124 336 L256 376 L388 336 M124 336 L388 376 M124 336 L256 176 M388 336 L256 176"/>
+  </g>
+  <g fill="#eef3ff">
+    <circle cx="124" cy="176" r="20"/><circle cx="124" cy="256" r="20"/><circle cx="124" cy="336" r="20"/>
+    <circle cx="256" cy="136" r="20"/><circle cx="256" cy="256" r="20"/><circle cx="256" cy="376" r="20"/>
+    <circle cx="388" cy="176" r="20"/><circle cx="388" cy="256" r="20"/><circle cx="388" cy="336" r="20"/>
+  </g>
+</svg>

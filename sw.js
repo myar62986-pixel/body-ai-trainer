@@ -2,7 +2,7 @@
    The shell is cached during install; the weight chunks are warmed in the
    background right after activation, and anything the app fetches is cached
    as it goes. */
-var CACHE = 'body-ai-v9';
+var CACHE = 'body-ai-v10';
 var SHELL = ['./', 'index.html', 'app.js', 'model.js', 'trainer.js', 'worker.js', 'manifest.json', 'icon.svg',
              'tokenizer.json', 'meta.json', 'anchors.json'];
 var WARM = ['w1.b64', 'w2.b64', 'w3.b64', 'w4.b64', 'w5.b64'];

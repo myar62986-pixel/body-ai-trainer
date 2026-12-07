@@ -139,7 +139,7 @@
       }).then(function () {
         // confirm every asset the app needs is really in the cache
         if (!window.caches) return null;
-        return caches.open('body-ai-v1').then(function (cache) {
+        return caches.open('body-ai-v2').then(function (cache) {
           var need = ['index.html', 'app.js', 'model.js', 'meta.json', 'tokenizer.json', 'w1.b64'];
           return Promise.all(need.map(function (u) { return cache.match(u); }))
             .then(function (hits) {
@@ -148,7 +148,7 @@
             });
         });
         window.__swReady = true;
-      }).catch(function () { /* offline support is a bonus, never a blocker */ });
+      }).catch(function (e) { window.__swErr = String(e && e.message || e); });
     });
   }
 })();

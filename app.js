@@ -216,7 +216,6 @@
     return Promise.all([pSearch, pNews]).then(function (both) {
       var s = both[0] || {}, n = both[1] || {};
       var seen = {}, out = [], sr = s.results || [], nr = n.results || [];
-      // interleave so news is not buried under ten encyclopedia hits
       for (var i = 0; i < Math.max(sr.length, nr.length); i++) {
         if (sr[i] && sr[i].url && !seen[sr[i].url]) { seen[sr[i].url] = 1; out.push(sr[i]); }
         if (nr[i] && nr[i].url && !seen[nr[i].url]) { seen[nr[i].url] = 1; out.push(nr[i]); }
@@ -224,7 +223,7 @@
       return {
         hits: out.slice(0, 10),
         lang: lang,
-        counts: { search: (s.results || []).length, news: (n.results || []).length, newsTotal: n.count || 0 }
+        counts: { search: (s.results || []).length, news: (n.results || []).length }
       };
     });
   }
@@ -235,22 +234,170 @@
     if (host.indexOf('wikipedia.org') > -1) {
       var lang = (host.split('.')[0] || 'ar');
       var uw = API + '/wiki?title=' + encodeURIComponent(hit.title) + '&lang=' + lang;
-      return fetch(uw, { cache: 'no-store' }).then(function (r) {
-        if (!r.ok) throw new Error('wiki ' + r.status);
-        return r.json();
-      }).then(function (j) {
+      return apiJSON(uw).then(function (j) {
         if (!j.ok) throw new Error(j.error || 'wiki failed');
         var ex = j.extract || '';
         return { title: j.title || hit.title, chars: ex.length, text: ex, clean: true };
       });
     }
     var u = API + '/read?url=' + encodeURIComponent(hit.url);
-    return fetch(u, { cache: 'no-store' }).then(function (r) {
-      if (!r.ok) throw new Error('read ' + r.status);
-      return r.json();
-    }).then(function (j) {
+    return apiJSON(u).then(function (j) {
       if (!j.ok) throw new Error(j.error || 'read failed');
       return { title: j.title || '', chars: j.chars || 0, text: j.text || '', clean: false };
+    });
+  }
+
+  // the worker returns the whole page as one block, menu bars and all
+  function cleanPageText(t) {
+    var s = (t || '').replace(/\s+/g, ' ').trim();
+    var mark = 'الموسوعة الحرة';
+    var cut = s.indexOf(mark);
+    if (cut > -1 && cut < s.length - 120) {
+      s = s.slice(cut + mark.length);
+    } else {
+      var m = s.match(/[^.!?؟]{140,}/);
+      if (m && m.index > 0 && m.index < 800) s = s.slice(m.index);
+    }
+    return s.replace(/^[\s\-–,،.:؛]+/, '').trim();
+  }
+
+  // --------------------------------------------- extractive answer / digest
+  // Nothing here writes text. Every sentence shown is copied out of a source
+  // and ranked by how many of his words it contains.
+  var AR_DIAC = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g;
+  var STOP = ['في', 'من', 'على', 'عن', 'الى', 'إلى', 'الي', 'هو', 'هي', 'هل', 'ما', 'ماذا', 'ايه', 'إيه',
+              'او', 'أو', 'و', 'the', 'and', 'for', 'with', 'what', 'how', 'is', 'are', 'of', 'a', 'to'];
+
+  function normAr(t) {
+    return (t || '').replace(AR_DIAC, '')
+      .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+      .replace(/[^\u0600-\u06FF0-9a-zA-Z ]+/g, ' ')
+      .replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+
+  function queryTerms(q) {
+    var n = normAr(q).split(' ');
+    var out = [];
+    for (var i = 0; i < n.length; i++) {
+      var w = n[i];
+      if (w.length < 3) continue;
+      if (STOP.indexOf(w) > -1) continue;
+      if (out.indexOf(w) < 0) out.push(w);
+    }
+    return out;
+  }
+
+  function splitSentences(t) {
+    var s = (t || '').replace(/\s+/g, ' ');
+    var parts = s.split(/[.!?؟]+/);
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+      var x = parts[i].trim();
+      if (x.length >= 45 && x.length <= 400) out.push(x);
+    }
+    return out;
+  }
+
+  function scoreSentence(sent, terms) {
+    var n = normAr(sent), hits = 0, i;
+    for (i = 0; i < terms.length; i++) if (n.indexOf(terms[i]) > -1) hits++;
+    if (!hits) return 0;
+    // more query words matched wins; long sentences are slightly penalised
+    return (hits / terms.length) * 2 + hits / Math.sqrt(n.length / 120 + 1);
+  }
+
+  function similar(a, b) {
+    var A = normAr(a).split(' '), B = normAr(b).split(' '), set = {}, i, inter = 0;
+    if (!A.length || !B.length) return false;
+    for (i = 0; i < A.length; i++) set[A[i]] = 1;
+    for (i = 0; i < B.length; i++) if (set[B[i]]) inter++;
+    return inter / Math.min(A.length, B.length) > 0.75;
+  }
+
+  function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } }
+
+  function buildDigest(q, hits, container) {
+    var terms = queryTerms(q);
+    var top = hits.slice(0, 4);
+    if (!terms.length || !top.length) {
+      container.textContent = 'مفيش كلمات كفاية في سؤالك أدور بيها في المصادر.';
+      return Promise.resolve();
+    }
+    container.textContent = 'بقرا المصادر…';
+    var jobs = top.map(function (hit) {
+      return apiRead(hit).then(function (r) {
+        return { hit: hit, text: r.clean ? r.text : cleanPageText(r.text) };
+      }).catch(function () { return null; });
+    });
+    return Promise.all(jobs).then(function (sources) {
+      var picked = [], usedSources = {}, i, j;
+      sources = sources.filter(Boolean);
+      for (i = 0; i < sources.length; i++) {
+        var sents = splitSentences(sources[i].text);
+        var scored = [];
+        for (j = 0; j < sents.length; j++) {
+          var sc = scoreSentence(sents[j], terms);
+          if (sc > 0) scored.push({ s: sents[j], sc: sc, src: sources[i] });
+        }
+        scored.sort(function (a, b) { return b.sc - a.sc; });
+        for (j = 0; j < scored.length && j < 3; j++) picked.push(scored[j]);
+      }
+      picked.sort(function (a, b) { return b.sc - a.sc; });
+
+      var chosen = [];
+      for (i = 0; i < picked.length && chosen.length < 5; i++) {
+        var dup = false;
+        for (j = 0; j < chosen.length; j++) if (similar(picked[i].s, chosen[j].s)) { dup = true; break; }
+        if (!dup) chosen.push(picked[i]);
+      }
+
+      container.textContent = '';
+      if (!chosen.length) {
+        var none = document.createElement('div');
+        none.className = 'note';
+        none.textContent = 'مفيش جملة في المصادر دي بتجاوب على سؤالك. مش هعرض حاجة مش من سؤالك.';
+        container.appendChild(none);
+        return;
+      }
+      var head = document.createElement('div');
+      head.className = 'note';
+      head.textContent = 'خلاصة من المصادر: الجمل دي منقولة زي ما هي من الصفحات، مش من الموديل ومش من كلامه.';
+      container.appendChild(head);
+
+      var ol = document.createElement('ol');
+      ol.style.margin = '6px 0 0';
+      ol.style.paddingRight = '18px';
+      ol.style.fontSize = '12.5px';
+      ol.style.lineHeight = '1.8';
+      for (i = 0; i < chosen.length; i++) {
+        var li = document.createElement('li');
+        li.style.marginBottom = '7px';
+        var txt = document.createElement('div');
+        txt.textContent = chosen[i].s;
+        var src = document.createElement('a');
+        src.href = chosen[i].src.hit.url;
+        src.target = '_blank';
+        src.rel = 'noopener';
+        src.className = 'tag';
+        src.style.display = 'inline-block';
+        src.style.marginTop = '3px';
+        src.textContent = 'المصدر: ' + (SRC_AR[chosen[i].src.hit.source] || chosen[i].src.hit.source || '') + ' · ' + hostOf(chosen[i].src.hit.url);
+        usedSources[chosen[i].src.hit.url] = 1;
+        li.appendChild(txt);
+        li.appendChild(src);
+        ol.appendChild(li);
+      }
+      container.appendChild(ol);
+
+      var nSrc = Object.keys(usedSources).length;
+      var foot = document.createElement('div');
+      foot.className = 'tag';
+      foot.style.marginTop = '6px';
+      foot.textContent = 'الخلاصة دي من ' + nSrc + ' مصدر، ' + chosen.length + ' جملة. ' +
+        (nSrc < 2 || chosen.length < 3 ? 'المادة قليلة، دي كل اللي في المصادر.' : '');
+      container.appendChild(foot);
+    }).catch(function (e) {
+      container.textContent = 'مش قادر أقرا المصادر دلوقتي (' + (e && e.message || e) + ').';
     });
   }
 
@@ -268,25 +415,27 @@
     body.style.paddingTop = '0';
     var note = document.createElement('div');
     note.className = 'note';
-    note.textContent = 'نتايج حقيقية من بحث على الإنترنت، بجوايز روابطها. الموديل بتاعك 104 ألف باراميتر مش بيقراها ومش بيتعلم منها — جوابه اللي فوق من أوزانه هو.';
+    note.textContent = 'نتايج حقيقية من الإنترنت. الخلاصة تحت منقولة من الصفحات زي ما هي؛ الموديل بتاعك 104 ألف باراميتر مش بيقراها، وجوابه اللي فوق من أوزانه هو.';
     body.appendChild(note);
+    var digest = document.createElement('div');
+    digest.style.marginTop = '7px';
+    body.appendChild(digest);
     var list = document.createElement('div');
-    list.style.marginTop = '7px';
-    list.textContent = 'بيدور…';
+    list.style.marginTop = '9px';
     body.appendChild(list);
     d.appendChild(body);
     $('messages').appendChild(d);
     d.scrollIntoView({ block: 'end' });
 
     if (!navigator.onLine) {
-      list.textContent = 'مفيش نت دلوقتي. البحث محتاج اتصال؛ الشات والتدريب شغالين من غير نت.';
+      digest.textContent = 'مفيش نت دلوقتي. البحث والخلاصة محتاجين اتصال؛ الشات والتدريب شغالين من غير نت.';
       return;
     }
 
     apiSearch(q).then(function (res) {
       list.textContent = '';
       if (!res.hits.length) {
-        list.textContent = 'مفيش نتايج من البحث (' + (res.lang === 'ar' ? 'عربي' : 'إنجليزي') + ').';
+        digest.textContent = 'مفيش نتايج من البحث، فمفيش خلاصة.';
         return;
       }
       var counts = document.createElement('div');
@@ -294,6 +443,7 @@
       counts.style.margin = '2px 0 6px';
       counts.textContent = 'من البحث: ' + res.counts.search + ' · من الأخبار: ' + res.counts.news;
       list.appendChild(counts);
+
       res.hits.forEach(function (hit) {
         var card = document.createElement('div');
         card.className = 'hit';
@@ -302,9 +452,7 @@
         var s = document.createElement('span');
         s.textContent = (hit.snippet || '').slice(0, 220);
         var meta = document.createElement('i');
-        var host = '';
-        try { host = new URL(hit.url).hostname; } catch (e) { host = hit.url || ''; }
-        meta.textContent = (SRC_AR[hit.source] || hit.source || '') + ' · ' + host;
+        meta.textContent = (SRC_AR[hit.source] || hit.source || '') + ' · ' + hostOf(hit.url);
         card.appendChild(b);
         card.appendChild(s);
         card.appendChild(meta);
@@ -350,8 +498,10 @@
 
         list.appendChild(card);
       });
+
+      buildDigest(q, res.hits, digest);
     }).catch(function (e) {
-      list.textContent = 'البحث مش شغال دلوقتي (' + (e && e.message || e) + '). الشات شغال عادي.';
+      digest.textContent = 'البحث مش شغال دلوقتي (' + (e && e.message || e) + '). الشات شغال عادي.';
     });
   }
 

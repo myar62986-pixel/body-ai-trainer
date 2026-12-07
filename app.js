@@ -249,6 +249,11 @@
     var i8;
     try { i8 = BrainKit.bytesToInt8(b64); } catch (e) { return null; }
     if (!i8 || i8.length !== meta.n_params) return null;
+    // a different model shape (bigger vocab, longer context) cannot run on this
+    // tokenizer or this code: refuse it instead of producing garbage
+    var mc = (m && m.cfg) || null;
+    if (mc && (mc.vocab_size !== meta.cfg.vocab_size || mc.ctx !== meta.cfg.ctx ||
+               mc.d_model !== meta.cfg.d_model || mc.n_layers !== meta.cfg.n_layers)) return null;
     var T;
     try { T = BrainKit.buildTensors(m || meta, i8, 'trained'); } catch (e) { return null; }
     for (var i = 0; i < meta.order.length; i++) if (!T[meta.order[i]]) return null;

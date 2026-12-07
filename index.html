@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BODY AI TRAINER</title>
+<meta name="description" content="عقل عصبي اتبنى من الصفر واتدرب 1000 خطوة. بيشتغل جوّه تليفونك بدون إنترنت.">
+<meta name="theme-color" content="#0a0e1a">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="BODY AI">
+<style>
+  :root {
+    --bg: #0a0e1a;
+    --bg2: #111a2e;
+    --card: #131c31;
+    --line: #22304d;
+    --text: #eaf0ff;
+    --muted: #8fa0c4;
+    --blue: #4f7cff;
+    --purple: #8b5cf6;
+    --red: #ff6b6b;
+    --ok: #35d07f;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); }
+  body {
+    font-family: "Segoe UI", "Noto Naskh Arabic", "Droid Arabic Naskh", Tahoma, system-ui, sans-serif;
+    line-height: 1.7;
+    padding: 18px 14px calc(28px + env(safe-area-inset-bottom));
+    max-width: 560px;
+    margin: 0 auto;
+    background:
+      radial-gradient(120% 70% at 80% -10%, rgba(139,92,246,.20), transparent 60%),
+      radial-gradient(110% 60% at 10% 0%, rgba(79,124,255,.18), transparent 55%),
+      var(--bg);
+    min-height: 100vh;
+  }
+  header { text-align: center; margin-bottom: 16px; }
+  .logo {
+    width: 56px; height: 56px; border-radius: 16px; margin: 0 auto 10px;
+    background: linear-gradient(140deg, var(--blue), var(--purple));
+    display: grid; place-items: center;
+    box-shadow: 0 10px 30px rgba(79,124,255,.35);
+  }
+  .logo span { font-size: 22px; font-weight: 800; letter-spacing: .5px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: .4px; }
+  .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 14px 0 16px; }
+  .stat {
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: 9px 6px; text-align: center;
+  }
+  .stat b { display: block; font-size: 15px; font-weight: 700; direction: ltr; }
+  .stat span { display: block; font-size: 11px; color: var(--muted); }
+  .panel {
+    background: var(--card); border: 1px solid var(--line); border-radius: 18px;
+    padding: 14px; margin-bottom: 14px;
+  }
+  label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+  textarea {
+    width: 100%; min-height: 62px; resize: vertical; background: #0c1424; color: var(--text);
+    border: 1px solid var(--line); border-radius: 12px; padding: 11px 12px;
+    font-family: inherit; font-size: 16px; line-height: 1.6;
+  }
+  textarea:focus { outline: 2px solid rgba(79,124,255,.55); border-color: var(--blue); }
+  button.primary {
+    width: 100%; margin-top: 12px; border: 0; border-radius: 14px; padding: 15px;
+    font-family: inherit; font-size: 17px; font-weight: 700; color: #fff;
+    background: linear-gradient(135deg, var(--blue), var(--purple));
+    box-shadow: 0 10px 24px rgba(79,124,255,.30);
+  }
+  button.primary:disabled { opacity: .55; box-shadow: none; }
+  button.ghost {
+    width: 100%; border: 1px solid var(--line); border-radius: 14px; padding: 13px;
+    background: transparent; color: var(--text); font-family: inherit; font-size: 15px;
+  }
+  .out { margin-bottom: 12px; }
+  .out:last-child { margin-bottom: 0; }
+  .tag { display: flex; align-items: center; gap: 7px; font-size: 13px; margin-bottom: 7px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
+  .before .dot { background: var(--red); }
+  .after .dot { background: var(--ok); }
+  .before .tag { color: #ffb3b3; }
+  .after .tag { color: #b6f5d4; }
+  .text {
+    background: #0c1424; border: 1px solid var(--line); border-radius: 12px;
+    padding: 11px 12px; font-size: 16px; line-height: 1.85; white-space: pre-wrap;
+    word-break: break-word; min-height: 62px;
+  }
+  .before .text { border-color: rgba(255,107,107,.30); }
+  .after .text { border-color: rgba(53,208,127,.35); }
+  .meta { font-size: 11px; color: var(--muted); margin-top: 5px; direction: ltr; text-align: right; }
+  .status { font-size: 12px; color: var(--muted); text-align: center; min-height: 20px; }
+  .status.ok { color: var(--ok); }
+  .status.err { color: var(--red); }
+  .install { margin-top: 4px; }
+  .install h2 { font-size: 15px; margin: 0 0 6px; }
+  .install p { font-size: 13px; color: var(--muted); margin: 0 0 10px; }
+  footer { text-align: center; font-size: 11px; color: var(--muted); margin-top: 18px; line-height: 1.8; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 11px;
+    color: var(--ok); background: rgba(53,208,127,.10); border: 1px solid rgba(53,208,127,.25);
+    border-radius: 999px; padding: 3px 10px; margin-top: 6px;
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="logo"><span>AI</span></div>
+    <h1>BODY AI TRAINER</h1>
+    <div class="sub">عقل عصبي اتبنى من الصفر — المرحلة الأولى</div>
+    <div id="offline-badge" class="badge hidden">✓ جاهز بدون نت</div>
+  </header>
+
+  <div class="stats">
+    <div class="stat"><b>103,936</b><span>باراميتر</span></div>
+    <div class="stat"><b>6.2411 → 0.5360</b><span>الخسارة</span></div>
+    <div class="stat"><b>1000</b><span>خطوة تدريب</span></div>
+  </div>
+
+  <div class="panel">
+    <label for="prompt">اكتب أول كلمة أو جملة، والنموذج يكمّل</label>
+    <textarea id="prompt" dir="rtl" spellcheck="false">الذكاء الاصطناعي</textarea>
+    <button id="go" class="primary" disabled>اكتب</button>
+    <div id="status" class="status">بجيب الأوزان…</div>
+  </div>
+
+  <div class="panel">
+    <div class="out before">
+      <div class="tag"><span class="dot"></span>قبل التدريب — أوزان عشوائية</div>
+      <div id="out-before" class="text">—</div>
+      <div id="meta-before" class="meta"></div>
+    </div>
+    <div class="out after">
+      <div class="tag"><span class="dot"></span>بعد التدريب — 1000 خطوة</div>
+      <div id="out-after" class="text">—</div>
+      <div id="meta-after" class="meta"></div>
+    </div>
+  </div>
+
+  <div class="panel install" id="install-panel">
+    <h2>خلّيه تطبيق على الشاشة الرئيسية</h2>
+    <p>يفتح على طول من غير شريط المتصفح، ويشتغل بدون إنترنت.</p>
+    <button id="install" class="ghost">أضف للشاشة الرئيسية</button>
+    <p id="install-hint" style="margin-top:10px">لو الزرار مش شغال: من قائمة ⋮ فوق في كروم اختار «إضافة إلى الشاشة الرئيسية».</p>
+  </div>
+
+  <footer>
+    النموذج بيحسب جوّه تليفونك. مفيش سيرفر، ومفيش أوزان جاهزة من أي موديل تاني.<br>
+    أوزان عشوائية في الأول، و1000 خطوة تدريب هي اللي غيّرتها.
+  </footer>
+
+  <script src="model.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

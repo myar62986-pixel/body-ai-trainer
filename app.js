@@ -199,41 +199,56 @@
 
   function isArabic(t) { return /[\u0600-\u06FF]/.test(t); }
 
-  function apiSearch(q) {
-    var lang = isArabic(q) ? 'ar' : 'en';
-    var u = API + '/search?q=' + encodeURIComponent(q) + '&limit=10&lang=' + lang;
+  function apiJSON(u) {
     return fetch(u, { cache: 'no-store' }).then(function (r) {
-      if (!r.ok) throw new Error('search ' + r.status);
+      if (!r.ok) throw new Error(u.split('?')[0].split('/').pop() + ' ' + r.status);
       return r.json();
-    }).then(function (j) {
-      return { hits: (j.results || []).slice(0, 8), lang: j.lang || lang, took: j.took_ms };
     });
   }
 
-  function apiRead(url) {
-    var u = API + '/read?url=' + encodeURIComponent(url);
+  // /search already mixes web + encyclopedia + news; /news is asked separately
+  // so a real news query still shows its items even if the mix ranks them low.
+  function apiSearch(q) {
+    var lang = isArabic(q) ? 'ar' : 'en';
+    var qs = 'q=' + encodeURIComponent(q) + '&lang=' + lang;
+    var pSearch = apiJSON(API + '/search?' + qs + '&limit=10').catch(function () { return { results: [], count: 0 }; });
+    var pNews = apiJSON(API + '/news?' + qs).catch(function () { return { results: [], count: 0 }; });
+    return Promise.all([pSearch, pNews]).then(function (both) {
+      var s = both[0] || {}, n = both[1] || {};
+      var seen = {}, out = [];
+      (s.results || []).forEach(function (r) { if (r && r.url && !seen[r.url]) { seen[r.url] = 1; out.push(r); } });
+      (n.results || []).forEach(function (r) { if (r && r.url && !seen[r.url]) { seen[r.url] = 1; out.push(r); } });
+      return {
+        hits: out.slice(0, 10),
+        lang: lang,
+        counts: { search: (s.results || []).length, news: (n.results || []).length, newsTotal: n.count || 0 }
+      };
+    });
+  }
+
+  function apiRead(hit) {
+    var host = '';
+    try { host = new URL(hit.url).hostname; } catch (e) { host = ''; }
+    if (host.indexOf('wikipedia.org') > -1) {
+      var lang = (host.split('.')[0] || 'ar');
+      var uw = API + '/wiki?title=' + encodeURIComponent(hit.title) + '&lang=' + lang;
+      return fetch(uw, { cache: 'no-store' }).then(function (r) {
+        if (!r.ok) throw new Error('wiki ' + r.status);
+        return r.json();
+      }).then(function (j) {
+        if (!j.ok) throw new Error(j.error || 'wiki failed');
+        var ex = j.extract || '';
+        return { title: j.title || hit.title, chars: ex.length, text: ex, clean: true };
+      });
+    }
+    var u = API + '/read?url=' + encodeURIComponent(hit.url);
     return fetch(u, { cache: 'no-store' }).then(function (r) {
       if (!r.ok) throw new Error('read ' + r.status);
       return r.json();
     }).then(function (j) {
       if (!j.ok) throw new Error(j.error || 'read failed');
-      return { title: j.title || '', chars: j.chars || 0, text: j.text || '' };
+      return { title: j.title || '', chars: j.chars || 0, text: j.text || '', clean: false };
     });
-  }
-
-  // the worker returns the whole page as one block of text, menu bars and all.
-  // Trim the site chrome so he reads the article, not "تبرع / إنشاء حساب".
-  function cleanPageText(t) {
-    var s = (t || '').replace(/\s+/g, ' ').trim();
-    var mark = 'الموسوعة الحرة';
-    var cut = s.indexOf(mark);
-    if (cut > -1 && cut < s.length - 120) {
-      s = s.slice(cut + mark.length);
-    } else {
-      var m = s.match(/[^.!?؟]{140,}/);
-      if (m && m.index > 0 && m.index < 800) s = s.slice(m.index);
-    }
-    return s.replace(/^[\s\-–,،.:؛]+/, '').trim();
   }
 
   var SRC_AR = { 'wikipedia-ar': 'ويكيبيديا', 'bing': 'خبر', 'bing-news': 'أخبار', 'wikipedia-en': 'Wikipedia' };
@@ -271,6 +286,11 @@
         list.textContent = 'مفيش نتايج من البحث (' + (res.lang === 'ar' ? 'عربي' : 'إنجليزي') + ').';
         return;
       }
+      var counts = document.createElement('div');
+      counts.className = 'tag';
+      counts.style.margin = '2px 0 6px';
+      counts.textContent = 'من البحث: ' + res.counts.search + ' · من الأخبار: ' + res.counts.news;
+      list.appendChild(counts);
       res.hits.forEach(function (hit) {
         var card = document.createElement('div');
         card.className = 'hit';
@@ -300,8 +320,8 @@
           full.style.display = 'block';
           full.textContent = 'بيفتح الصفحة…';
           open.textContent = 'اقفل';
-          apiRead(hit.url).then(function (r) {
-            var clean = cleanPageText(r.text);
+          apiRead(hit).then(function (r) {
+            var clean = r.clean ? r.text : cleanPageText(r.text);
             var body2 = clean.slice(0, 3000);
             full.textContent = body2 + (clean.length > 3000 ? '…' : '');
             var m = document.createElement('div');

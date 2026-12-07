@@ -43,6 +43,15 @@
       });
     }).catch(function () { return null; });
   }
+  function dbDel(key) {
+    return db().then(function (d) {
+      return new Promise(function (res, rej) {
+        var tx = d.transaction(STORE, 'readwrite').objectStore(STORE).delete(key);
+        tx.onsuccess = function () { res(true); };
+        tx.onerror = function () { rej(tx.error); };
+      });
+    }).catch(function () { return false; });
+  }
   function dbPut(key, val) {
     return db().then(function (d) {
       return new Promise(function (res, rej) {
@@ -799,7 +808,7 @@
         return navigator.serviceWorker.ready;
       }).then(function () {
         window.__swReady = true;
-        return caches.open('body-ai-v14');
+        return caches.open('body-ai-v15');
       }).then(function (cache) {
         var base = new URL('./', location.href).href;
         var need = ['index.html', 'app.js', 'model.js', 'trainer.js', 'worker.js', 'meta.json', 'tokenizer.json', 'anchors.json',
@@ -839,7 +848,16 @@
     dbPut('weights', { buf: packParams(P).buffer, at: Date.now(), version: version });
   }
 
-  window.BODY = { meta: meta, pack: function () { return packParams(P); }, teachOne: sharedTeachOne, applyWeights: applyWeights, fit: fitToContext };
+  // drop whatever weights this device stored and go back to the bundled
+  // phase-1 weights. Used when the pool withdraws a version, and available to
+  // him as a button so he is never stuck with a model he cannot fix.
+  function resetWeights(notice) {
+    try { localStorage.setItem('bodyai.weightsVersion', '0'); } catch (e) {}
+    if (notice) { try { localStorage.setItem('bodyai.notice', notice); } catch (e) {} }
+    return dbDel('weights').then(function () { location.reload(); });
+  }
+
+  window.BODY = { meta: meta, pack: function () { return packParams(P); }, teachOne: sharedTeachOne, applyWeights: applyWeights, resetWeights: resetWeights, fit: fitToContext };
 
   window.__generate = answerFromWeights;
   window.__teach = teach;

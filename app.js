@@ -100,7 +100,7 @@
         return { ids: l.ids, targets: Trainer.makeTargets(l.ids, 1) };
       });
       var saved = all[2];
-      if (saved && saved.buf && saved.buf.length) {
+      if (saved && saved.buf && (saved.buf.byteLength || saved.buf.length)) {
         P = unpackParams(new Float32Array(saved.buf));
       } else {
         var i8 = BrainKit.bytesToInt8(all[5].join(''));

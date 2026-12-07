@@ -195,32 +195,39 @@
   }
 
   // --------------------------------------------------------------- search
-  function searchWikipedia(q) {
-    var base = 'https://ar.wikipedia.org/w/api.php';
-    var u = base + '?action=query&format=json&origin=*&list=search&srlimit=3&srsearch=' + encodeURIComponent(q);
+  var API = 'https://body-ai-api.body-ai.workers.dev';
+
+  function isArabic(t) { return /[\u0600-\u06FF]/.test(t); }
+
+  function apiSearch(q) {
+    var lang = isArabic(q) ? 'ar' : 'en';
+    var u = API + '/search?q=' + encodeURIComponent(q) + '&limit=10&lang=' + lang;
     return fetch(u, { cache: 'no-store' }).then(function (r) {
       if (!r.ok) throw new Error('search ' + r.status);
       return r.json();
     }).then(function (j) {
-      var hits = (j.query && j.query.search) || [];
-      if (!hits.length) return { hits: [] };
-      var ids = hits.map(function (h) { return h.pageid; }).join('|');
-      var u2 = base + '?action=query&format=json&origin=*&prop=extracts&exintro=1&explaintext=1&exsentences=2&pageids=' + ids;
-      return fetch(u2, { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (j2) {
-        hits.forEach(function (h) {
-          var p = j2.query && j2.query.pages && j2.query.pages[h.pageid];
-          h.extract = p && p.extract ? p.extract.replace(/\s+/g, ' ').slice(0, 240) : '';
-        });
-        return { hits: hits };
-      }).catch(function () { return { hits: hits }; });
+      return { hits: (j.results || []).slice(0, 8), lang: j.lang || lang, took: j.took_ms };
     });
   }
+
+  function apiRead(url) {
+    var u = API + '/read?url=' + encodeURIComponent(url);
+    return fetch(u, { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('read ' + r.status);
+      return r.json();
+    }).then(function (j) {
+      if (!j.ok) throw new Error(j.error || 'read failed');
+      return { title: j.title || '', chars: j.chars || 0, text: j.text || '' };
+    });
+  }
+
+  var SRC_AR = { 'wikipedia-ar': 'ويكيبيديا', 'bing': 'خبر', 'bing-news': 'أخبار', 'wikipedia-en': 'Wikipedia' };
 
   function addSearchBlock(q) {
     var d = document.createElement('div');
     d.className = 'msg bot';
     var h = document.createElement('h4');
-    h.textContent = 'بحث في ويكيبيديا عن: ' + q;
+    h.textContent = 'بحث: ' + q;
     d.appendChild(h);
     var body = document.createElement('div');
     body.className = 'search';
@@ -228,7 +235,7 @@
     body.style.paddingTop = '0';
     var note = document.createElement('div');
     note.className = 'note';
-    note.textContent = 'دي نتايج حقيقية من الإنترنت بجوايز روابطها. الموديل بتاعك 104 ألف باراميتر — مش بيقراها ومش بيتعلم منها، وجوابه اللي فوق من أوزانه هو.';
+    note.textContent = 'نتايج حقيقية من بحث على الإنترنت، بجوايز روابطها. الموديل بتاعك 104 ألف باراميتر مش بيقراها ومش بيتعلم منها — جوابه اللي فوق من أوزانه هو.';
     body.appendChild(note);
     var list = document.createElement('div');
     list.style.marginTop = '7px';
@@ -238,31 +245,74 @@
     $('messages').appendChild(d);
     d.scrollIntoView({ block: 'end' });
 
-    searchWikipedia(q).then(function (res) {
+    if (!navigator.onLine) {
+      list.textContent = 'مفيش نت دلوقتي. البحث محتاج اتصال؛ الشات والتدريب شغالين من غير نت.';
+      return;
+    }
+
+    apiSearch(q).then(function (res) {
       list.textContent = '';
       if (!res.hits.length) {
-        list.textContent = 'مفيش نتايج.';
+        list.textContent = 'مفيش نتايج من البحث (' + (res.lang === 'ar' ? 'عربي' : 'إنجليزي') + ').';
         return;
       }
       res.hits.forEach(function (hit) {
-        var a = document.createElement('a');
-        a.className = 'hit';
-        a.href = 'https://ar.wikipedia.org/?curid=' + hit.pageid;
-        a.target = '_blank';
-        a.rel = 'noopener';
+        var card = document.createElement('div');
+        card.className = 'hit';
         var b = document.createElement('b');
-        b.textContent = hit.title;
+        b.textContent = hit.title || '(بدون عنوان)';
         var s = document.createElement('span');
-        s.textContent = hit.extract || (hit.snippet || '').replace(/<[^>]+>/g, '');
-        var i = document.createElement('i');
-        i.textContent = 'ar.wikipedia.org/?curid=' + hit.pageid;
-        a.appendChild(b);
-        a.appendChild(s);
-        a.appendChild(i);
-        list.appendChild(a);
+        s.textContent = (hit.snippet || '').slice(0, 220);
+        var meta = document.createElement('i');
+        var host = '';
+        try { host = new URL(hit.url).hostname; } catch (e) { host = hit.url || ''; }
+        meta.textContent = (SRC_AR[hit.source] || hit.source || '') + ' · ' + host;
+        card.appendChild(b);
+        card.appendChild(s);
+        card.appendChild(meta);
+
+        var open = document.createElement('button');
+        open.className = 'fix';
+        open.type = 'button';
+        open.style.marginTop = '6px';
+        open.textContent = 'اقرا الصفحة';
+        var full = document.createElement('div');
+        full.className = 'out';
+        full.style.display = 'none';
+        full.style.marginTop = '6px';
+        open.addEventListener('click', function () {
+          if (full.style.display !== 'none') { full.style.display = 'none'; open.textContent = 'اقرا الصفحة'; return; }
+          full.style.display = 'block';
+          full.textContent = 'بيفتح الصفحة…';
+          open.textContent = 'اقفل';
+          apiRead(hit.url).then(function (r) {
+            var body2 = (r.text || '').slice(0, 3000);
+            full.textContent = body2 + (r.text && r.text.length > 3000 ? '…' : '');
+            var m = document.createElement('div');
+            m.className = 'meta';
+            m.textContent = r.chars + ' حرف من الصفحة · ' + (r.title || '');
+            full.appendChild(m);
+          }).catch(function (e) {
+            full.textContent = 'مش قادر يقرا الصفحة دي (' + (e && e.message || e) + ').';
+          });
+        });
+        card.appendChild(open);
+        card.appendChild(full);
+
+        var link = document.createElement('a');
+        link.href = hit.url;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.className = 'tag';
+        link.style.display = 'inline-block';
+        link.style.marginTop = '6px';
+        link.textContent = 'افتح الأصل ↗';
+        card.appendChild(link);
+
+        list.appendChild(card);
       });
     }).catch(function (e) {
-      list.textContent = 'البحث مش شغال دلوقتي (' + (navigator.onLine ? (e && e.message || e) : 'مفيش نت') + '). الشات شغال عادي.';
+      list.textContent = 'البحث مش شغال دلوقتي (' + (e && e.message || e) + '). الشات شغال عادي.';
     });
   }
 
@@ -419,7 +469,7 @@
         return navigator.serviceWorker.ready;
       }).then(function () {
         window.__swReady = true;
-        return caches.open('body-ai-v5');
+        return caches.open('body-ai-v6');
       }).then(function (cache) {
         var base = new URL('./', location.href).href;
         var need = ['index.html', 'app.js', 'model.js', 'trainer.js', 'meta.json', 'tokenizer.json', 'anchors.json',

@@ -169,11 +169,24 @@
   // on load: is there a newer model than the one this device runs?
   function checkWeights() {
     return api('/shared/weights').then(function (j) {
-      if (!j || !j.ok || !j.version) return { updated: false };
-      state.poolVersion = j.version;
+      if (!j || !j.ok) return { updated: false };
       var local = parseInt(lsGet(LS_VER) || '0', 10);
       state.localVersion = local;
-      if (j.version > local && j.weights && root.BODY && root.BODY.applyWeights) {
+      state.poolVersion = j.version || 0;
+
+      // nothing published (version 0, null weights) is a normal state: keep
+      // what this device has and say nothing alarming
+      if (!j.version || !j.weights) {
+        if (local > 0 && root.BODY && root.BODY.resetWeights) {
+          lsSet(LS_VER, '0');
+          root.BODY.resetWeights('الأوزان اللي كانت على جهازك كانت من نسخة سحبتها الخدمة، فشلتها ورجّعتك لأوزان المرحلة الأولى. اللي علّمته محفوظ في قائمة الأزواج ومش ضايع.');
+          return { updated: false, withdrawn: local };
+        }
+        render();
+        return { updated: false, empty: true, version: 0 };
+      }
+
+      if (j.version > local && root.BODY && root.BODY.applyWeights) {
         root.BODY.applyWeights(b64ToBuf(j.weights), j.version);
         lsSet(LS_VER, String(j.version));
         state.pendingWeights = j.version;
@@ -267,11 +280,19 @@
   }
 
   function init() {
+    var notice = lsGet('bodyai.notice');
+    if (notice) { try { localStorage.removeItem('bodyai.notice'); } catch (e) {} say(notice); }
     state.localVersion = parseInt(lsGet(LS_VER) || '0', 10);
     render();
     refresh().then(checkWeights).catch(function () {});
     var btn = $('shared-train');
     if (btn) btn.addEventListener('click', function () { trainAll(); });
+    var rs = $('shared-reset');
+    if (rs) rs.addEventListener('click', function () {
+      if (root.BODY && root.BODY.resetWeights) {
+        root.BODY.resetWeights('رجّعت أوزان المرحلة الأولى. اللي علّمته محفوظ في قائمة الأزواج.');
+      }
+    });
     var re = $('shared-refresh');
     if (re) re.addEventListener('click', function () {
       say('بسأل المخزن…');

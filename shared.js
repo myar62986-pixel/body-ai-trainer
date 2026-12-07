@@ -47,10 +47,19 @@
 
   function api(path, opts) {
     return fetch(API + path, opts).then(function (r) {
-      if (!r.ok) throw new Error(path.split('?')[0] + ' ' + r.status);
-      return r.json();
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok) {
+          var e = new Error(path.split('?')[0] + ' ' + r.status);
+          e.status = r.status;
+          e.body = j;
+          throw e;
+        }
+        return j;
+      });
     });
   }
+
+  var SKIP_DEVICES = ['worker-smoke-test', 'app-v1'];
 
   function nowAr() {
     var d = new Date();
@@ -164,8 +173,8 @@
       state.poolVersion = j.version;
       var local = parseInt(lsGet(LS_VER) || '0', 10);
       state.localVersion = local;
-      if (j.version > local && j.b64 && root.BODY && root.BODY.applyWeights) {
-        root.BODY.applyWeights(b64ToBuf(j.b64), j.version);
+      if (j.version > local && j.weights && root.BODY && root.BODY.applyWeights) {
+        root.BODY.applyWeights(b64ToBuf(j.weights), j.version);
         lsSet(LS_VER, String(j.version));
         state.pendingWeights = j.version;
         render();
@@ -185,13 +194,20 @@
     if (!root.BODY) { say('المدرب مش جاهز لسه.', true); return Promise.resolve({ ok: false }); }
     state.busy = true;
     render();
-    var since = parseInt(lsGet(LS_SINCE) || '0', 10);
     var t0 = Date.now();
     var done = 0, total = 0, sumSteps = 0, firstLoss = null, lastLoss = null;
-
-    return api('/shared/pairs?since=0').then(function (j) {
-      if (!j.ok) throw new Error('pull failed');
-      var pairs = (j.pairs || []).filter(function (p) { return p && p.q && p.a; });
+    var collected = [];
+    function page(since) {
+      return api('/shared/pairs?since=' + since).then(function (j) {
+        if (!j.ok) throw new Error('pull failed');
+        (j.pairs || []).forEach(function (p) {
+          if (p && p.q && p.a && SKIP_DEVICES.indexOf(p.device) < 0) collected.push(p);
+        });
+        if (j.more) return page(typeof j.next === 'number' ? j.next : (j.count || collected.length));
+      });
+    }
+    return page(0).then(function () {
+      var pairs = collected;
       total = pairs.length;
       if (!total) { throw new Error('المخزن فاضي، مفيش حاجة أدرّب عليها'); }
       var chain = Promise.resolve();
@@ -211,13 +227,20 @@
       return chain;
     }).then(function () {
       var buf = root.BODY.pack();
-      var version = Math.max(state.poolVersion, state.localVersion) + 1;
-      say('خلصت التدريب على ' + done + ' زوج (' + sumSteps + ' خطوة). برفع الأوزان v' + version + '…');
-      return api('/shared/weights', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ version: version, meta: root.BODY.meta, b64: bufToB64(buf) })
-      }).then(function (w) {
+      var b64 = bufToB64(buf);
+      var note = 'app ' + deviceId() + ' · ' + done + ' زوج · ' + sumSteps + ' خطوة';
+      say('خلصت التدريب على ' + done + ' زوج (' + sumSteps + ' خطوة). برفع الأوزان…');
+      function push(version) {
+        return api('/shared/weights', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ version: version, weights: b64, note: note })
+        }).catch(function (e) {
+          if (e.status === 409 && e.body && e.body.current) return push(e.body.current + 1);
+          throw e;
+        });
+      }
+      return push(Math.max(state.poolVersion, state.localVersion, 0) + 1).then(function (w) {
         if (!w.ok) throw new Error(w.error || 'upload rejected');
         lsSet(LS_VER, String(w.version));
         lsSet(LS_SINCE, String(total));

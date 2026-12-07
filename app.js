@@ -799,7 +799,7 @@
         return navigator.serviceWorker.ready;
       }).then(function () {
         window.__swReady = true;
-        return caches.open('body-ai-v13');
+        return caches.open('body-ai-v14');
       }).then(function (cache) {
         var base = new URL('./', location.href).href;
         var need = ['index.html', 'app.js', 'model.js', 'trainer.js', 'worker.js', 'meta.json', 'tokenizer.json', 'anchors.json',
@@ -824,6 +824,17 @@
   }
 
   function applyWeights(buf, version) {
+    var bytes = buf.byteLength || (buf.length * 4), expect = 0, i;
+    for (i = 0; i < meta.order.length; i++) {
+      var sh = meta.shapes[meta.order[i]];
+      expect += sh[0] * (sh[1] || 1);
+    }
+    // a downloaded model must be exactly the size of this model, or it is not
+    // this model: refuse it instead of replacing the weights with garbage
+    if (bytes !== expect * 4) {
+      throw new Error('الأوزان المنزّلة ' + bytes + ' بايت والموديل ' + (expect * 4) +
+        ' بايت، فرفضتها والجهاز فضل على أوزانه');
+    }
     P = unpackParams(new Float32Array(buf));
     dbPut('weights', { buf: packParams(P).buffer, at: Date.now(), version: version });
   }

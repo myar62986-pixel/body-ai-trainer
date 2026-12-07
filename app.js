@@ -113,6 +113,7 @@
       if (all[4]) stats = all[4];
       ready = true;
       renderNumbers();
+      startWorker();
       if (taught.length) {
         addBot('من الذاكرة: عندي ' + taught.length + ' زوج اتعلمتهم قبل كده. اكتب وأنا أرد من الأوزان اللي اتدربت.');
       }
@@ -506,7 +507,58 @@
   }
 
   // ---------------------------------------------------------------- teach
-  var teaching = false;
+  // Training runs in worker.js so the page never freezes. The worker does the
+  // steps in ~100 ms chunks and reports the loss as it goes.
+  var teaching = false, worker = null, workerReady = false, pending = null, lastTick = 0;
+  var MAX_SEQ = 60;          // the model's context is 64 tokens
+
+  function startWorker() {
+    if (typeof Worker === 'undefined') return;
+    try { worker = new Worker('worker.js'); } catch (e) { worker = null; return; }
+    worker.onmessage = function (ev) {
+      var m = ev.data || {};
+      if (m.type === 'ready') { workerReady = true; return; }
+      if (m.type === 'progress') { onProgress(m); return; }
+      if (m.type === 'done') { onDone(m); return; }
+      if (m.type === 'failed') { onFailed(m.error || 'worker failed'); }
+    };
+    worker.onerror = function (e) {
+      onFailed('المدرب وقف (' + ((e && e.message) || 'worker error') + ')');
+    };
+    var base = packParams(P);
+    worker.postMessage({
+      type: 'init', cfg: cfg, order: meta.order, shapes: meta.shapes, buf: base.buffer,
+      anchors: anchors.map(function (a) { return { ids: Array.from(a.ids), targets: Array.from(a.targets) }; })
+    });
+  }
+
+  // the context is 64 tokens: a long paste has to be trimmed, and the page
+  // has to say so instead of hanging
+  function fitToContext(prompt, answer) {
+    var pIds = tok.encode(prompt);
+    var aIds = tok.encode(answer).concat([10]);
+    var trimmed = { prompt: false, answer: false, kept: 0 };
+    if (aIds.length > MAX_SEQ - 12) {
+      aIds = aIds.slice(0, MAX_SEQ - 13).concat([10]);
+      trimmed.answer = true;
+    }
+    var room = MAX_SEQ - aIds.length;
+    if (pIds.length > room) {
+      pIds = pIds.slice(pIds.length - room);
+      trimmed.prompt = true;
+    }
+    var ids = pIds.concat(aIds);
+    trimmed.kept = ids.length;
+    return { ids: ids, pLen: pIds.length, targets: Array.from(Trainer.makeTargets(ids, pIds.length)), trimmed: trimmed };
+  }
+
+  function setBusy(busy) {
+    teaching = busy;
+    $('teach-go').disabled = busy;
+    $('send').disabled = busy;
+    $('prompt').disabled = busy;
+    $('teach-answer').disabled = busy;
+  }
 
   function openTeach(target) {
     $('teach-box').classList.remove('hidden');
@@ -517,73 +569,87 @@
     $('teach-answer').focus();
   }
 
-  function yieldToUI() {
-    return new Promise(function (r) { setTimeout(r, 0); });
-  }
-
   function teach(prompt, answerText) {
     if (teaching) return;
-    teaching = true;
-    $('teach-go').disabled = true;
     var st = $('teach-status');
-    var ex = Trainer.makeExample(tok, prompt, answerText);
-    var before = Trainer.scoreSequence(P, cfg, ex.ids, ex.targets);
-    var opt = new Trainer.Adam(P, LR);
-    var t0 = performance.now(), steps = 0, loss = before, done = false;
-
-    setStatus(st, 'بدء التدريب… خسارة قبل = ' + before.toFixed(4));
-
-    function loop() {
-      if (steps >= MAX_STEPS || performance.now() - t0 > TEACH_BUDGET_MS) return finish();
-      var batch = [ex];
-      for (var i = Math.max(0, taught.length - 2); i < taught.length; i++) batch.push(taught[i]);
-      if (anchors.length) batch.push(anchors[steps % anchors.length]);
-      loss = Trainer.trainStep(P, cfg, batch, opt, 1.0);
-      steps++;
-      var cur = Trainer.scoreSequence(P, cfg, ex.ids, ex.targets);
-      setStatus(st, 'خطوة ' + steps + ' · خسارة ' + cur.toFixed(4) + ' · ' + Math.round(performance.now() - t0) + ' ms');
-      if (cur < 0.01) return finish();
-      return yieldToUI().then(loop);
+    if (!worker || !workerReady) {
+      setStatus(st, 'المدرب لسه بيجهز… استنى ثانية وجرب تاني. لو فضل كده، اعمل تحديث للصفحة.', 'bad');
+      return;
     }
-
-    function finish() {
-      var after = Trainer.scoreSequence(P, cfg, ex.ids, ex.targets);
-      var ms = performance.now() - t0;
-      var rec = {
-        q: prompt, a: answerText, ids: Array.from(ex.ids), targets: Array.from(ex.targets),
-        steps: steps, lossBefore: before, lossAfter: after, ms: ms
-      };
-      taught.push(rec);
-      stats.steps += steps; stats.ms += ms;
-      teaching = false;
-      $('teach-go').disabled = false;
-      $('teach-box').classList.add('hidden');
-      renderNumbers();
-
-      var check = answerFromWeights(prompt);
-      var card = document.createElement('div');
-      card.className = 'msg bot';
-      card.innerHTML = '';
-      var t = document.createElement('div');
-      t.className = 'tag';
-      t.textContent = 'اتدرّب فعلاً · ' + steps + ' خطوة · ' + Math.round(ms) + ' ms · خسارة ' +
-        before.toFixed(4) + ' → ' + after.toFixed(4);
-      var b = document.createElement('div');
-      b.textContent = 'بعد التدريب، سؤال "' + prompt + '" بقى يرد: ' + (check.text || '(فاضي)');
-      card.appendChild(t);
-      card.appendChild(b);
-      $('messages').appendChild(card);
-      card.scrollIntoView({ block: 'end' });
-
-      dbPut('weights', { buf: packParams(P).buffer, at: Date.now() });
-      dbPut('taught', taught.map(function (x) {
-        return { q: x.q, a: x.a, ids: x.ids, targets: x.targets, steps: x.steps,
-                 lossBefore: x.lossBefore, lossAfter: x.lossAfter, ms: x.ms };
-      }));
-      dbPut('stats', stats);
+    var fit = fitToContext(prompt, answerText);
+    pending = { prompt: prompt, answer: answerText, fit: fit, t0: performance.now() };
+    setBusy(true);
+    lastTick = performance.now();
+    var note = '';
+    if (fit.trimmed.prompt || fit.trimmed.answer) {
+      note = ' (الجملة أطول من اللي الموديل بيشيله: استخدمت ' + fit.trimmed.kept + ' توكن من آخر الكلام)';
     }
+    setStatus(st, 'بدأ التدريب… بختبر الجواب قبل التدريب' + note);
+    worker.postMessage({
+      type: 'teach', ids: fit.ids, targets: fit.targets,
+      replay: taught.slice(-2).map(function (t) { return { ids: t.ids, targets: t.targets }; }),
+      lr: LR, maxSteps: MAX_STEPS, budgetMs: TEACH_BUDGET_MS
+    });
+    watch();
+  }
 
-    loop();
+  function watch() {
+    if (!teaching) return;
+    if (performance.now() - lastTick > 25000) {
+      onFailed('المدرب وقف ومردش. جرب تدريب أقصر أو اعمل تحديث للصفحة.');
+      return;
+    }
+    setTimeout(watch, 3000);
+  }
+
+  function onProgress(m) {
+    lastTick = performance.now();
+    var st = $('teach-status');
+    setStatus(st, 'خطوة ' + m.steps + ' · خسارة ' + m.loss.toFixed(4) + ' · ' + Math.round(m.ms) + ' ms');
+  }
+
+  function onFailed(msg) {
+    setBusy(false);
+    pending = null;
+    setStatus($('teach-status'), 'التدريب مكملش: ' + msg, 'bad');
+  }
+
+  function onDone(m) {
+    var p = pending;
+    if (!p) { setBusy(false); return; }
+    P = unpackParams(new Float32Array(m.buf));
+    var rec = {
+      q: p.prompt, a: p.answer, ids: p.fit.ids, targets: p.fit.targets,
+      steps: m.steps, lossBefore: m.before, lossAfter: m.after, ms: m.ms
+    };
+    taught.push(rec);
+    stats.steps += m.steps;
+    stats.ms += m.ms;
+    setBusy(false);
+    pending = null;
+    $('teach-box').classList.add('hidden');
+    renderNumbers();
+
+    var check = answerFromWeights(p.prompt);
+    var card = document.createElement('div');
+    card.className = 'msg bot';
+    var t = document.createElement('div');
+    t.className = 'tag';
+    t.textContent = 'اتدرّب فعلاً في الوركر · ' + m.steps + ' خطوة · ' + Math.round(m.ms) + ' ms · خسارة ' +
+      m.before.toFixed(4) + ' → ' + m.after.toFixed(4);
+    var b = document.createElement('div');
+    b.textContent = 'بعد التدريب، سؤال "' + p.prompt + '" بقى يرد: ' + (check.text || '(فاضي)');
+    card.appendChild(t);
+    card.appendChild(b);
+    $('messages').appendChild(card);
+    card.scrollIntoView({ block: 'end' });
+
+    dbPut('weights', { buf: packParams(P).buffer, at: Date.now() });
+    dbPut('taught', taught.map(function (x) {
+      return { q: x.q, a: x.a, ids: x.ids, targets: x.targets, steps: x.steps,
+               lossBefore: x.lossBefore, lossAfter: x.lossAfter, ms: x.ms };
+    }));
+    dbPut('stats', stats);
   }
 
   // ------------------------------------------------------------------ demo
@@ -658,10 +724,10 @@
         return navigator.serviceWorker.ready;
       }).then(function () {
         window.__swReady = true;
-        return caches.open('body-ai-v6');
+        return caches.open('body-ai-v7');
       }).then(function (cache) {
         var base = new URL('./', location.href).href;
-        var need = ['index.html', 'app.js', 'model.js', 'trainer.js', 'meta.json', 'tokenizer.json', 'anchors.json',
+        var need = ['index.html', 'app.js', 'model.js', 'trainer.js', 'worker.js', 'meta.json', 'tokenizer.json', 'anchors.json',
                     'w1.b64', 'w2.b64', 'w3.b64', 'w4.b64', 'w5.b64'];
         return Promise.all(need.map(function (u) { return cache.match(new Request(base + u)); }))
           .then(function (hits) {

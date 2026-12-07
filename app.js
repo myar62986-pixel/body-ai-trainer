@@ -288,6 +288,57 @@
     return out;
   }
 
+  // "الطقس في القاهرة": the words before في are the subject of the question,
+  // the words after it are the place. A sentence that only matches the place
+  // name says nothing about what he asked, so it does not qualify at all.
+  function queryParts(q) {
+    var n = normAr(q).split(' ');
+    var subject = [], place = [], seen = {}, inPlace = false, i, w;
+    for (i = 0; i < n.length; i++) {
+      w = n[i];
+      if (w === 'في' || w === 'فى') { inPlace = true; continue; }
+      if (w.length < 3 || STOP.indexOf(w) > -1 || seen[w]) continue;
+      seen[w] = 1;
+      (inPlace ? place : subject).push(w);
+    }
+    return { all: subject.concat(place), subject: subject, place: place };
+  }
+
+  // page menus, login bars, "see also", footers: not article text. They are
+  // removed before a sentence is ever scored, so glued navigation text cannot
+  // become a candidate sentence in the first place.
+  var CHROME = ['تسجيل الدخول', 'انظر أيضا', 'انظر أيضًا', 'مراجع', 'الرئيسية', 'الأكثر قراءة',
+                'شارك', 'طباعة', 'ارسل لصديق', 'إرسال لصديق', 'كاريكاتير', 'انفوجرافيك',
+                'عدد اليوم', 'سياسة الخصوصية', 'اتصل بنا', 'جميع الحقوق', 'تابعنا',
+                'اشترك', 'اقرا الصفحة', 'افتح الأصل', 'فيسبوك واتساب', 'شعار'];
+  var CHROME_SEP = /\s*(?:-->|\||←|→|▶|·{2,})\s*/;
+
+  function looksChrome(s) {
+    for (var i = 0; i < CHROME.length; i++) if (s.indexOf(CHROME[i]) > -1) return true;
+    return false;
+  }
+
+  // cut the text at the last menu marker, then keep the longest clean run
+  function stripChrome(s) {
+    var out = (s || '').replace(/\s+/g, ' ').trim();
+    if (!out) return '';
+    var lastAt = -1, i, k;
+    for (i = 0; i < CHROME.length; i++) {
+      k = out.lastIndexOf(CHROME[i]);
+      if (k > -1 && k + CHROME[i].length > lastAt) lastAt = k + CHROME[i].length;
+    }
+    if (lastAt > 0) out = out.slice(lastAt);
+    var parts = out.split(CHROME_SEP), keep = [];
+    for (i = 0; i < parts.length; i++) {
+      var p = parts[i].replace(/\s+/g, ' ').trim();
+      if (p.length < 45 || looksChrome(p)) continue;
+      keep.push(p);
+    }
+    if (!keep.length) return '';
+    keep.sort(function (a, b) { return b.length - a.length; });
+    return keep[0];
+  }
+
   function splitSentences(t) {
     var s = (t || '').replace(/\s+/g, ' ');
     var parts = s.split(/[.!?؟]+/);
@@ -299,12 +350,17 @@
     return out;
   }
 
-  function scoreSentence(sent, terms) {
-    var n = normAr(sent), hits = 0, i;
-    for (i = 0; i < terms.length; i++) if (n.indexOf(terms[i]) > -1) hits++;
+  function scoreSentence(sent, parts) {
+    var n = normAr(sent), hits = 0, subHits = 0, i;
+    for (i = 0; i < parts.all.length; i++) if (n.indexOf(parts.all[i]) > -1) hits++;
+    for (i = 0; i < parts.subject.length; i++) if (n.indexOf(parts.subject[i]) > -1) subHits++;
     if (!hits) return 0;
+    // a place name on its own is not an answer
+    if (parts.subject.length && !subHits) return 0;
+    // one shared word out of three is a coincidence, not a match
+    if (hits < 2 && parts.all.length > 2) return 0;
     // more query words matched wins; long sentences are slightly penalised
-    return (hits / terms.length) * 2 + hits / Math.sqrt(n.length / 120 + 1);
+    return (hits / parts.all.length) * 2 + subHits + hits / Math.sqrt(n.length / 120 + 1);
   }
 
   function similar(a, b) {
@@ -318,9 +374,9 @@
   function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } }
 
   function buildDigest(q, hits, container) {
-    var terms = queryTerms(q);
+    var parts = queryParts(q);
     var top = hits.slice(0, 4);
-    if (!terms.length || !top.length) {
+    if (!parts.all.length || !top.length) {
       container.textContent = 'مفيش كلمات كفاية في سؤالك أدور بيها في المصادر.';
       return Promise.resolve();
     }
@@ -331,14 +387,17 @@
       }).catch(function () { return null; });
     });
     return Promise.all(jobs).then(function (sources) {
-      var picked = [], usedSources = {}, i, j;
+      var picked = [], usedSources = {}, i, j, chromeDropped = 0, offDropped = 0;
       sources = sources.filter(Boolean);
       for (i = 0; i < sources.length; i++) {
         var sents = splitSentences(sources[i].text);
         var scored = [];
         for (j = 0; j < sents.length; j++) {
-          var sc = scoreSentence(sents[j], terms);
-          if (sc > 0) scored.push({ s: sents[j], sc: sc, src: sources[i] });
+          var cleanSent = stripChrome(sents[j]);
+          if (!cleanSent) { chromeDropped++; continue; }
+          var sc = scoreSentence(cleanSent, parts);
+          if (sc > 0) scored.push({ s: cleanSent, sc: sc, src: sources[i] });
+          else offDropped++;
         }
         scored.sort(function (a, b) { return b.sc - a.sc; });
         for (j = 0; j < scored.length && j < 3; j++) picked.push(scored[j]);
@@ -395,6 +454,9 @@
       foot.className = 'tag';
       foot.style.marginTop = '6px';
       foot.textContent = 'الخلاصة دي من ' + nSrc + ' مصدر، ' + chosen.length + ' جملة. ' +
+        (chromeDropped + offDropped > 0
+          ? 'اتشال ' + chromeDropped + ' جملة كانت من قوائم الصفحة و' + offDropped + ' جملة ملهاش علاقة بالسؤال. '
+          : '') +
         (nSrc < 2 || chosen.length < 3 ? 'المادة قليلة، دي كل اللي في المصادر.' : '');
       container.appendChild(foot);
     }).catch(function (e) {
@@ -724,7 +786,7 @@
         return navigator.serviceWorker.ready;
       }).then(function () {
         window.__swReady = true;
-        return caches.open('body-ai-v8');
+        return caches.open('body-ai-v9');
       }).then(function (cache) {
         var base = new URL('./', location.href).href;
         var need = ['index.html', 'app.js', 'model.js', 'trainer.js', 'worker.js', 'meta.json', 'tokenizer.json', 'anchors.json',

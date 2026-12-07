@@ -187,7 +187,12 @@
       }
 
       if (j.version > local && root.BODY && root.BODY.applyWeights) {
-        root.BODY.applyWeights(b64ToBuf(j.weights), j.version);
+        var buf = root.BODY.fromInt8B64 ? root.BODY.fromInt8B64(j.weights, j.meta || null) : null;
+        if (!buf) {
+          say('نسخة الأوزان اللي في المخزن شكلها مش مطابق للموديل ده (المفروض ' + (root.BODY.meta ? root.BODY.meta.n_params : '؟') + ' بايت)، فرفضتها والجهاز فضل على أوزانه.', true);
+          return;
+        }
+        root.BODY.applyWeights(buf, j.version);
         lsSet(LS_VER, String(j.version));
         state.pendingWeights = j.version;
         render();
@@ -242,15 +247,15 @@
       });
       return chain;
     }).then(function () {
-      var buf = root.BODY.pack();
-      var b64 = bufToB64(buf);
+      var b64 = root.BODY.packInt8B64 ? root.BODY.packInt8B64() : bufToB64(root.BODY.pack());
+      var pubMeta = root.BODY.meta || null;
       var note = 'app ' + deviceId() + ' · ' + done + ' زوج · ' + sumSteps + ' خطوة';
       say('خلصت التدريب على ' + done + ' زوج (' + sumSteps + ' خطوة). برفع الأوزان…');
       function push(version) {
         return api('/shared/weights', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ version: version, weights: b64, note: note })
+          body: JSON.stringify({ version: version, weights: b64, meta: pubMeta, note: note })
         }).catch(function (e) {
           if (e.status === 409 && e.body && e.body.current) return push(e.body.current + 1);
           throw e;

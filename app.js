@@ -140,7 +140,7 @@
         // confirm every asset the app needs is really in the cache
         if (!window.caches) return null;
         window.__swReady = true;
-        return caches.open('body-ai-v3').then(function (cache) {
+        return caches.open('body-ai-v4').then(function (cache) {
           var base = new URL('./', location.href).href;
           var need = ['index.html', 'app.js', 'model.js', 'meta.json', 'tokenizer.json',
                       'w1.b64', 'w2.b64', 'w3.b64', 'w4.b64', 'w5.b64'];

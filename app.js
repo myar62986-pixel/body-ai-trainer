@@ -215,9 +215,12 @@
     var pNews = apiJSON(API + '/news?' + qs).catch(function () { return { results: [], count: 0 }; });
     return Promise.all([pSearch, pNews]).then(function (both) {
       var s = both[0] || {}, n = both[1] || {};
-      var seen = {}, out = [];
-      (s.results || []).forEach(function (r) { if (r && r.url && !seen[r.url]) { seen[r.url] = 1; out.push(r); } });
-      (n.results || []).forEach(function (r) { if (r && r.url && !seen[r.url]) { seen[r.url] = 1; out.push(r); } });
+      var seen = {}, out = [], sr = s.results || [], nr = n.results || [];
+      // interleave so news is not buried under ten encyclopedia hits
+      for (var i = 0; i < Math.max(sr.length, nr.length); i++) {
+        if (sr[i] && sr[i].url && !seen[sr[i].url]) { seen[sr[i].url] = 1; out.push(sr[i]); }
+        if (nr[i] && nr[i].url && !seen[nr[i].url]) { seen[nr[i].url] = 1; out.push(nr[i]); }
+      }
       return {
         hits: out.slice(0, 10),
         lang: lang,
